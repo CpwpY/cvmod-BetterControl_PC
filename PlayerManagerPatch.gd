@@ -123,6 +123,10 @@ func bcpc_has_active_context() -> bool:
 		return false
 	if not bool(Game.is_game_started) or bool(Game.is_stop):
 		return false
+	# fight_control hidden means title/home/menu overlay is showing, even if a
+	# background match temporarily has state FIGHT and a local player pointer.
+	if bool(Game.is_in_title):
+		return false
 	if bool(Game.is_in_setting) or bool(Game.in_replay_session):
 		return false
 	if Game.is_typing():
