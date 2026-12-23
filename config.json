@@ -1,0 +1,10 @@
+{
+    "mod_name": "BetterControl_PC",
+    "display_name": "PC键位扩展",
+    "version": "0.1.0",
+    "author": "CPY",
+    "description": "仅 PC（0.72.10）：复用原版「设置→操作→按键」改键界面，不新增 UI。① 改键时支持捕获鼠标侧键 X1/X2（XBUTTON1/XBUTTON2），按钮显示「鼠标侧键1/2」，正常写入原生存档、重载、重置。② 一键向下冲刺：默认 F，合成原版 Down+Dash 逻辑动作，由游戏原生判定向下冲刺；F 在 0.72.10 默认也是右移 Right1 的备用键，启用时仅在游戏内临时接管 F（D/G 仍可右移），设置/改键/聊天/菜单/失焦及禁用/卸载时恢复给 Right1。可在 config.json 用 down_dash_key、down_dash_conflict_policy（takeover 默认 / safe）调整。",
+    "aux_script": "Controller.gd",
+    "down_dash_key": "F",
+    "down_dash_conflict_policy": "takeover"
+}
