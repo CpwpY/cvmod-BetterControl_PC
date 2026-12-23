@@ -77,7 +77,7 @@
 
 - PC 平台、mod 已启用；
 - `Game.is_game_started == true` 且 `Game.is_stop == false`；
-- `GameCanvs.state == GameCanvs.State.FIGHT`；
+- `GameCanvs.state == GameCanvs.State.FIGHT`，且战斗界面已显示（`Game.is_in_title == false`；标题/主页覆盖层即使背后有演示对局也不接管）；
 - 不在设置界面（`Game.is_in_setting == false`）、不在回放（`Game.in_replay_session == false`）；
 - 不在输入框打字（`Game.is_typing() == false`，聊天框/LineEdit 等聚焦时让位）；
 - 当前本地可操作玩家存在（`Game.cur_player`，其次 `cur_player_2p`），且 `state == Player.State.Player`、`disabled == false`；
@@ -190,7 +190,7 @@ Steam 0.72.10 默认 InputMap 中：
   1. 侧键绑定：`Skill1` 改绑 X1、`SoftAtk1` 改绑 X2；`get_key_str` 与原生按钮文本显示「鼠标侧键1/2」；InputMap 仅保留对应 `InputEventMouseButton(button_index=8/9)`，旧键盘事件被清除且无重复；左/右/中键、滚轮 4–7、鼠标移动、侧键释放全部被忽略；点击当前按钮取消不改变原绑定；原生重置恢复 `R`/`J`、无鼠标残留；手柄 `cur_is_joy` 分支仍可正常绑定手柄键、忽略鼠标侧键；X1/X2 原生触发 `Skill1`（`skill_use_seq +1`）与 `SoftAtk1`（进入普攻 `cur_atk_type` 并播放动画）；未绑定的 X2 不触发 `Skill1`。
   2. 持久化：`ConfigManager.Save()` 写入 `[KeyMap] Skill1=鼠标X1、SoftAtk1=鼠标X2`；重启同一 appdata 后绑定、友好显示、原生按钮文本、动作触发全部保留；`has_custom_binding()==true`。原生取消/重载路径 `ConfigManager.Load()` 丢弃未保存绑定并恢复 `R`。键盘→侧键→键盘 K 替换无残留；重置后 X1 不再触发 `Skill1`，默认 `R` 恢复触发。
   3. F 等价：见上表；空中和地面 `on_player_dash` 次数/方向/速度/`can_dash`/`is_down` 一致；冷却与受击不绕过；长按+echo 仅 1 次；松开 `Down1/Dash1/is_down` 全清。
-  4. F 让位/恢复：设置打开、改键等待（按 F 可把 Skill1 绑为 F，期间 0 次冲刺）、LineEdit 聚焦打字、`is_stop` 暂停、`GameCanvs.state=MENU`、`Window.focus_exited` 信号：热键停用、F 归还 `Right1` 且不冲刺；关闭设置/恢复焦点/回 FIGHT 后重新接管。显式把 F 绑到 `Skill1` 后：热键让位、`Right1` 保留 F，F 原生触发 `Skill1` 而非下冲；重置默认后重新接管。`ui_filedialog_find` 的 F 未被修改。
+  4. F 让位/恢复：标题/主页（`Game.is_in_title=true`、`fight_control` 未显示）不接管；设置打开、改键等待（按 F 可把 Skill1 绑为 F，期间 0 次冲刺）、LineEdit 聚焦打字、`is_stop` 暂停、`GameCanvs.state=MENU`、`Window.focus_exited` 信号：热键停用、F 归还 `Right1` 且不冲刺；关闭设置/恢复焦点/回 FIGHT 后重新接管。显式把 F 绑到 `Skill1` 后：热键让位、`Right1` 保留 F，F 原生触发 `Skill1` 而非下冲；重置默认后重新接管。`ui_filedialog_find` 的 F 未被修改。
   5. 保存/重置/卸载/重载：游戏内激活接管时 `ConfigManager.Save()` 仍把 `Right1` 写为 D/F/G；原生恢复按钮后 `has_custom_binding()==false`、配置 Right1 仍 D/F/G，回游戏重新接管；`ModLoader.uninstall()` 后 `PlayerManager` 回到 `res://Game/PlayerManager.gd`、Right1 恢复 D/F/G、F 不再是下冲热键；重启游戏以及调用 `ModLoader.apply_aux_features()` 重新加载 mod 后均恢复补丁、接管与 F 下冲（默认表仍完整）。
   6. 配置：`safe` 策略下默认 F 不屏蔽 Right1、热键禁用；把 Right1 原生改绑为只含 D 后热键自动启用；`down_dash_key="H"` + takeover 下 H 触发下冲、Right1 保留 D/F/G、F 保持原生右移；保存的 Right1 仍 D/F/G。
   7. 分队动作名：team2 本地玩家 + `is_same_screen_fight=true` → F 只置位 `Down-1/Dash-1`，触发 team2 `(0,1)` 冲刺，松开清空，不碰 `Down1/Dash1`。
