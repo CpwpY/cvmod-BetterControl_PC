@@ -196,7 +196,7 @@ Steam 0.72.10 默认 InputMap 中：
   7. 分队动作名：team2 本地玩家 + `is_same_screen_fight=true` → F 只置位 `Down-1/Dash-1`，触发 team2 `(0,1)` 冲刺，松开清空，不碰 `Down1/Dash1`。
   8. 共存：同时加载 `BetterPerfectBlock` 时，其控制器/设置注入正常、BPB 与 BetterControl_PC 同时 active；原生按键改绑 X1、X1 触发 Skill、F 下冲均正常；日志无 `SCRIPT ERROR` / `Parse Error`（仅游戏退出时既有资源未释放/测试手动清场的引擎提示，与本 mod 无关）。
 
-> 最终回归共 **138 条 PASS 断言、0 条 FAIL**；原始日志、探针脚本副本与汇总表保存在 `D:\dsh-data\cybervolley-collection\_bcpc_lab\evidence\`（`TEST_SUMMARY.md`、各 `*.out` 日志）。发布包内只包含运行时必需文件与文档/封面。
+> 最终回归共 **148 条 PASS 断言、0 条 FAIL**（含标题/主页覆盖层不接管的 `title_guard.py`）；原始日志、探针脚本副本与汇总表保存在 `D:\dsh-data\cybervolley-collection\_bcpc_lab\evidence\`（`TEST_SUMMARY.md`、各 `*.out` 日志）。发布包内只包含运行时必需文件与文档/封面。
 
 ### 未测项 / 已知限制（如实说明）
 
