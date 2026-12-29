@@ -1,10 +1,12 @@
 extends Node
-## BetterControl_PC bootstrap: patches the native PlayerManager autoload with a
-## runtime subclass (PlayerManagerPatch.gd). PC only — no-op on mobile.
+## BetterControl_PC 0.2.0 bootstrap: patches the native PlayerManager autoload with a
+## runtime subclass (PlayerManagerPatch.gd), registers the two native custom key rows
+## (DownDash / UpperLift) and keeps native config.ini persistence. PC only.
 
 const TAG := "[BetterControl_PC]"
 const PATCH_SCRIPT := "PlayerManagerPatch.gd"
-const DEFAULT_KEY := "F"
+const DEFAULT_DOWN_KEY := "F"
+const DEFAULT_UP_KEY := "H"
 const DEFAULT_POLICY := "takeover"
 
 var _mod_root := ""
@@ -12,7 +14,8 @@ var _applied := false
 var _patched := false
 var _patch_script: Script
 var _base_state: Dictionary = {}
-var _down_dash_keycode: int = KEY_F
+var _down_seed_keycode: int = KEY_F
+var _up_seed_keycode: int = KEY_H
 var _policy := DEFAULT_POLICY
 var _config_note := ""
 var _focus_connected := false
@@ -64,8 +67,18 @@ func _is_pc() -> bool:
 	return true
 
 
+func _parse_key_name(parsed: Dictionary, field: String, fallback_name: String, fallback_code: int) -> int:
+	var key_name := str(parsed.get(field, fallback_name)).strip_edges()
+	var code := OS.find_keycode_from_string(key_name)
+	if key_name.is_empty() or code == 0:
+		_config_note += ("; " if not _config_note.is_empty() else "") + ("%s 无效（%s），使用默认 %s" % [field, key_name, fallback_name])
+		return fallback_code
+	return code
+
+
 func _load_config() -> void:
-	_down_dash_keycode = KEY_F
+	_down_seed_keycode = KEY_F
+	_up_seed_keycode = KEY_H
 	_policy = DEFAULT_POLICY
 	_config_note = ""
 	if _mod_root.is_empty():
@@ -79,17 +92,13 @@ func _load_config() -> void:
 	var parsed = JSON.parse_string(f.get_as_text())
 	f.close()
 	if not (parsed is Dictionary):
-		_config_note = "config.json 无法解析，使用默认 F/takeover"
+		_config_note = "config.json 无法解析，使用默认 F/H/takeover"
 		return
-	var key_name := str(parsed.get("down_dash_key", DEFAULT_KEY)).strip_edges()
-	var keycode := OS.find_keycode_from_string(key_name)
-	if key_name.is_empty() or keycode == 0:
-		_config_note = "down_dash_key 无效（%s），使用默认 F" % key_name
-		keycode = KEY_F
-	_down_dash_keycode = keycode
+	_down_seed_keycode = _parse_key_name(parsed, "down_dash_key", DEFAULT_DOWN_KEY, KEY_F)
+	_up_seed_keycode = _parse_key_name(parsed, "upper_lift_key", DEFAULT_UP_KEY, KEY_H)
 	var pol := str(parsed.get("down_dash_conflict_policy", DEFAULT_POLICY)).strip_edges().to_lower()
 	if pol != "safe" and pol != "takeover":
-		_config_note = "down_dash_conflict_policy 无效（%s），使用 takeover" % pol
+		_config_note += ("; " if not _config_note.is_empty() else "") + ("down_dash_conflict_policy 无效（%s），使用 takeover" % pol)
 		pol = DEFAULT_POLICY
 	_policy = pol
 
@@ -110,9 +119,14 @@ func _attach() -> void:
 	_attach_now()
 
 
+func _register_mod_actions() -> void:
+	PlayerManager.call("bcpc_setup_custom_actions", _down_seed_keycode, _up_seed_keycode)
+	PlayerManager.call("bcpc_configure", _policy, true)
+
+
 func _attach_now() -> void:
 	if _patched:
-		PlayerManager.call("bcpc_configure", _down_dash_keycode, _policy, true)
+		_register_mod_actions()
 		return
 	if _mod_root.is_empty():
 		return
@@ -123,12 +137,14 @@ func _attach_now() -> void:
 	var current_script = PlayerManager.get_script()
 	var current_path := "" if current_script == null else str(current_script.resource_path)
 	if current_path.ends_with("/BetterControl_PC/" + PATCH_SCRIPT):
-		# Already patched by an earlier instance; just reconfigure.
+		# Already patched by an earlier instance; reconfigure/re-register.
 		_patch_script = current_script
 		_patched = true
-		PlayerManager.call("bcpc_configure", _down_dash_keycode, _policy, true)
+		_register_mod_actions()
 		_connect_focus()
 		set_process(true)
+		_connect_config_signal()
+		_refresh_key_ui_soon()
 		return
 	if current_path != "res://Game/PlayerManager.gd":
 		print(TAG, " PlayerManager 已被其它脚本接管（", current_path, "），跳过以避免冲突")
@@ -141,16 +157,20 @@ func _attach_now() -> void:
 	PlayerManager.set_script(_patch_script)
 	_restore_base_state(_base_state)
 	_patched = true
-	PlayerManager.call("bcpc_configure", _down_dash_keycode, _policy, true)
+	_register_mod_actions()
 	_connect_focus()
 	set_process(true)
-	if is_instance_valid(ConfigManager) and ConfigManager.has_signal("on_config_loaded"):
-		if not ConfigManager.on_config_loaded.is_connected(_on_config_loaded):
-			ConfigManager.on_config_loaded.connect(_on_config_loaded)
+	_connect_config_signal()
 	if PlayerManager.has_method("bcpc_refresh_key_ui"):
 		PlayerManager.call("bcpc_refresh_key_ui")
 	_refresh_key_ui_soon()
-	print(TAG, " 已接管的 PlayerManager 运行时补丁；down_dash_key=", OS.get_keycode_string(_down_dash_keycode), " policy=", _policy, (" (" + _config_note + ")") if not _config_note.is_empty() else "")
+	print(TAG, " 已接管 PlayerManager 运行时补丁；down_dash_key seed=", OS.get_keycode_string(_down_seed_keycode), " upper_lift_key seed=", OS.get_keycode_string(_up_seed_keycode), " policy=", _policy, (" (" + _config_note + ")") if not _config_note.is_empty() else "")
+
+
+func _connect_config_signal() -> void:
+	if is_instance_valid(ConfigManager) and ConfigManager.has_signal("on_config_loaded"):
+		if not ConfigManager.on_config_loaded.is_connected(_on_config_loaded):
+			ConfigManager.on_config_loaded.connect(_on_config_loaded)
 
 
 func _detach() -> void:
@@ -227,7 +247,7 @@ func _on_config_loaded() -> void:
 
 func _refresh_key_ui_soon() -> void:
 	# ConfigManager.Load is async; refresh once now and again when it finishes, plus
-	# every frame interval while in game via bcpc_tick (which refreshes the native rows).
+	# periodically while in game via bcpc_tick (which refreshes the native rows).
 	var tree := get_tree()
 	if tree == null:
 		return
