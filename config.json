@@ -1,9 +1,9 @@
 {
     "mod_name": "BetterControl_PC",
     "display_name": "PC键位扩展",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "author": "CPY",
-    "description": "仅 PC（适配 Steam 0.73.x；实测 0.73.1，0.73.0 输入/按键相关源码一致）：在原版「设置→操作→按键」页底部新增两行原生按键项——「一键向下冲刺」(DownDash，默认 F) 与「一键上挑球」(UpperLift，默认 H)。两行均可像原生按键一样改绑任意键盘键或鼠标侧键 X1/X2（显示鼠标侧键1/2），写入原生 config.ini 的 [KeyMap]，原生保存/重载/恢复默认均生效，不新增窗口或独立面板。① 一键向下冲刺合成原版 Down+Dash 逻辑动作，由原生 Player.input/dash 判定；默认 F 原是 Right1 的备用键，游戏内仅临时接管当前 DownDash 绑定键（默认从 Right1 屏蔽 F，D/G 仍右移），离开游戏/保存/改键/禁用/卸载即归还。② 一键上挑球合成原生 Cancel→HeavyAtk→Cancel 释放（is_cancel=true），由原生分支选择 AtkType.HighUnPass，受冷却/后排规则/触球/同步约束，不直接调 atk_rpc。两热键长按不连发、松开释放，设置/聊天/暂停/失焦/过场让位。config.json 仅保留默认键与冲突策略（down_dash_key、upper_lift_key、down_dash_conflict_policy=takeover/safe）；保存后以原生 config.ini 为准。",
+    "description": "仅 PC（适配 Steam 0.73.x：真机实测 0.73.1，并在本地 0.73.2 工程实测；0.73.0 的输入/按键相关源码一致）：在原版「设置→操作→按键」页底部新增两行原生按键项——「一键向下冲刺」(DownDash，默认 F) 与「一键上挑球」(UpperLift，默认 H)。两行均可像原生按键一样改绑任意键盘键或鼠标侧键 X1/X2（显示鼠标侧键1/2），以 InputEvent 数组写入原生 config.ini 的 [KeyMap]，原生保存/重载/恢复默认均生效，不新增窗口或独立面板。① 一键向下冲刺合成原版 Down+Dash 逻辑动作，由原生 Player.input/dash 判定；默认 F 原是 Right1 的备用键，游戏内仅临时接管当前 DownDash 绑定键（默认从 Right1 屏蔽 F，D/G 仍右移），离开游戏/保存/改键/禁用/卸载即归还；绑定 X1 时临时屏蔽默认 PassBall1 隐藏别名。② 一键上挑球合成原生 Cancel→HeavyAtk→Cancel 释放（is_cancel=true），由原生分支选择 AtkType.HighUnPass，受冷却/后排规则/触球/同步约束，不直接调 atk_rpc。两热键长按不连发、松开释放，设置/聊天/暂停/失焦/过场让位。0.2.1 修复 0.73.2 拆分装饰透明度后，mod 挂载/禁用/重载时 SelfAccessoryAlpha 与 OtherAccessoryAlpha 被合并写入的问题；0.73.1 旧 AccessoryAlpha 继续兼容。config.json 仅保留默认键与冲突策略（down_dash_key、upper_lift_key、down_dash_conflict_policy=takeover/safe）；保存后以原生 config.ini 为准。",
     "aux_script": "Controller.gd",
     "down_dash_key": "F",
     "upper_lift_key": "H",
