@@ -20,7 +20,7 @@ extends "res://Game/PlayerManager.gd"
 ##     on shutdown. UpperLift never masks keyboard conflicts (native shared listening) but a
 ##     mouse X1/X2 binding also masks the conflicting default mouse alias so it works alone.
 
-const BCPC_VERSION := "0.2.0"
+const BCPC_VERSION := "0.2.1"
 const BCPC_DOWN_ACTION := "DownDash"
 const BCPC_UP_ACTION := "UpperLift"
 const BCPC_DOWN_DEFAULT_KEY: int = KEY_F
@@ -56,6 +56,9 @@ var bcpc_masked_events: Dictionary = {}       # action -> Array[InputEvent] temp
 var bcpc_safe_conflicts: Array = []
 var bcpc_tick_counter: int = 0
 var bcpc_last_status: String = ""
+var bcpc_last_binding_sig: String = ""
+var bcpc_watched_actions: Dictionary = {}     # actions whose events we mutated (for pressed-state heal)
+var bcpc_manual_pressed: Dictionary = {}      # actions whose pressed state we restored with Input.action_press
 
 
 # ============================ public API (Controller) ============================
@@ -84,6 +87,7 @@ func bcpc_configure(policy: String, enabled: bool) -> void:
 	bcpc_up_active = false
 	bcpc_safe_conflicts.clear()
 	bcpc_tick_counter = 0
+	bcpc_last_binding_sig = ""
 	# Activation happens only in active gameplay via bcpc_tick().
 	_bcpc_update_status()
 
@@ -96,8 +100,11 @@ func bcpc_shutdown() -> void:
 	bcpc_down_active = false
 	bcpc_up_active = false
 	bcpc_safe_conflicts.clear()
+	bcpc_last_binding_sig = ""
 	if bcpc_custom_installed:
 		_bcpc_teardown_custom_actions()
+	bcpc_watched_actions.clear()
+	bcpc_manual_pressed.clear()
 	_bcpc_update_status()
 
 
@@ -118,15 +125,22 @@ func bcpc_tick() -> void:
 	if refresh_now:
 		bcpc_tick_counter = 0
 		bcpc_refresh_key_ui()
+		# Only refresh masks while playing when the effective keymap actually changed.
+		# Rebuilding masks unconditionally would erase/re-add Right1 events and wipe
+		# Godot's pressed state for a held D/G move key (bug: D held + Space cancelled D).
+		if bcpc_context_active and not is_changing_key:
+			var sig := _bcpc_binding_signature()
+			if sig != bcpc_last_binding_sig:
+				bcpc_last_binding_sig = sig
+				bcpc_recompute_conflicts()
 	var context_ok: bool = bcpc_has_active_context()
 	if context_ok:
 		if not bcpc_context_active:
 			bcpc_enter_context()
-		elif refresh_now and not is_changing_key:
-			bcpc_recompute_conflicts()
 	else:
 		if bcpc_context_active or bcpc_down_held or bcpc_up_held or not bcpc_masked_events.is_empty():
 			bcpc_leave_context()
+	_bcpc_heal_action_states()
 
 
 # ============================ hotkey release helpers ============================
@@ -409,6 +423,7 @@ func bcpc_leave_context() -> void:
 	bcpc_down_active = false
 	bcpc_up_active = false
 	bcpc_safe_conflicts.clear()
+	bcpc_last_binding_sig = ""
 	_bcpc_update_status()
 
 
@@ -488,19 +503,122 @@ func _bcpc_is_release_of(bound: InputEvent, event: InputEvent) -> bool:
 	return false
 
 
+func _bcpc_effective_events(action: String) -> Array:
+	var out: Array = []
+	if InputMap.has_action(action):
+		for e in InputMap.action_get_events(action):
+			out.append(e)
+	if bcpc_masked_events.has(action):
+		for e in bcpc_masked_events[action]:
+			out.append(e)
+	return out
+
+
+func _bcpc_effective_signature(action: String, joy: bool) -> Array:
+	return _bcpc_signature_from_events(_bcpc_effective_events(action), joy)
+
+
 func _bcpc_action_matches_default_signature(action: String) -> bool:
 	if not _default_key_signatures.has(action):
 		return false
-	return _bcpc_signature_from_events(InputMap.action_get_events(action), false) == _default_key_signatures[action]
+	return _bcpc_effective_signature(action, false) == _default_key_signatures[action]
 
 
-func _bcpc_find_matching_live_event(action: String, target: InputEvent) -> InputEvent:
-	if not InputMap.has_action(action):
-		return null
-	for e in InputMap.action_get_events(action):
+func _bcpc_find_matching_effective_event(action: String, target: InputEvent) -> InputEvent:
+	for e in _bcpc_effective_events(action):
 		if _bcpc_event_chord_equal(e, target):
 			return e
 	return null
+
+
+func _bcpc_binding_signature() -> String:
+	var parts: Array = []
+	for action in InputMap.get_actions():
+		var an := str(action)
+		if an.begins_with("ui_"):
+			continue
+		parts.append(an + "=" + str(_bcpc_effective_signature(an, false)))
+	return "|".join(parts)
+
+
+func _bcpc_touch_action(action: String) -> void:
+	if not action.is_empty():
+		bcpc_watched_actions[action] = true
+
+
+func _bcpc_event_has_modifiers(e) -> bool:
+	return bool(e.ctrl_pressed) or bool(e.shift_pressed) or bool(e.alt_pressed) or bool(e.meta_pressed)
+
+
+func _bcpc_event_physically_active(e: InputEvent) -> bool:
+	# Only used to restore action pressed-state after our own InputMap mutations
+	# (which make Godot forget currently held keys). Covers the native event types.
+	if e is InputEventKey:
+		var k := e as InputEventKey
+		if _bcpc_event_has_modifiers(k):
+			return false
+		var code := int(k.physical_keycode)
+		if code == 0:
+			code = int(k.keycode)
+		if code == 0:
+			return false
+		return Input.is_physical_key_pressed(code) or Input.is_key_pressed(code)
+	if e is InputEventMouseButton:
+		var mb := e as InputEventMouseButton
+		if _bcpc_event_has_modifiers(mb):
+			return false
+		return Input.is_mouse_button_pressed(mb.button_index)
+	if e is InputEventJoypadButton:
+		var jb := e as InputEventJoypadButton
+		if int(jb.device) >= 0:
+			return Input.is_joy_button_pressed(int(jb.device), jb.button_index)
+		for d in range(8):
+			if Input.is_joy_button_pressed(d, jb.button_index):
+				return true
+		return false
+	if e is InputEventJoypadMotion:
+		var jm := e as InputEventJoypadMotion
+		var devices: Array = [int(jm.device)] if int(jm.device) >= 0 else range(8)
+		for d in devices:
+			var axis := Input.get_joy_axis(d, jm.axis)
+			if absf(axis) >= 0.2 and signf(axis) == signf(jm.axis_value):
+				return true
+		return false
+	return false
+
+
+func _bcpc_action_has_physically_active_event(action: String) -> bool:
+	if not InputMap.has_action(action):
+		return false
+	# Only events still registered in InputMap contribute to the action's current state;
+	# masked events (e.g. F while DownDash=F) must not re-press the native action.
+	for e in InputMap.action_get_events(action):
+		if _bcpc_event_physically_active(e):
+			return true
+	return false
+
+
+func _bcpc_heal_action_states() -> void:
+	if bcpc_watched_actions.is_empty():
+		return
+	for action in bcpc_watched_actions.keys():
+		var an := str(action)
+		if not InputMap.has_action(an):
+			bcpc_manual_pressed.erase(an)
+			continue
+		var should_press := _bcpc_action_has_physically_active_event(an)
+		var pressed := Input.is_action_pressed(an)
+		if should_press:
+			if not pressed:
+				# Erasing/adding events clears Godot's Input action state for that action;
+				# rebuild the held state from still-pressed physical keys/buttons so D/G
+				# keep moving when F is masked/unmasked (and when another modifier key is pressed).
+				Input.action_press(an, 1.0)
+				bcpc_manual_pressed[an] = true
+		else:
+			if pressed:
+				Input.action_release(an)
+			bcpc_manual_pressed.erase(an)
 
 
 func _bcpc_add_mouse_default_mask_targets(hot_event: InputEventMouseButton, desired: Array) -> void:
@@ -513,9 +631,9 @@ func _bcpc_add_mouse_default_mask_targets(hot_event: InputEventMouseButton, desi
 		var defs: Array = _default_key_events.get(an, [])
 		for de in defs:
 			if de is InputEventMouseButton and _bcpc_mouse_chord_equal(de as InputEventMouseButton, hot_event):
-				var live := _bcpc_find_matching_live_event(an, de)
-				if live != null:
-					desired.append({"action": an, "event": live})
+				var target := _bcpc_find_matching_effective_event(an, de)
+				if target != null:
+					desired.append({"action": an, "event": target})
 
 
 func _bcpc_find_native_conflicts(hot_event: InputEvent) -> Array:
@@ -524,7 +642,7 @@ func _bcpc_find_native_conflicts(hot_event: InputEvent) -> Array:
 		var an := str(action)
 		if an.begins_with("ui_") or an == BCPC_DOWN_ACTION or an == BCPC_UP_ACTION:
 			continue
-		for e in InputMap.action_get_events(an):
+		for e in _bcpc_effective_events(an):
 			if _bcpc_event_chord_equal(e, hot_event):
 				if not conflicts.has(an):
 					conflicts.append(an)
@@ -532,13 +650,55 @@ func _bcpc_find_native_conflicts(hot_event: InputEvent) -> Array:
 	return conflicts
 
 
+func _bcpc_reconcile_masks(desired: Array) -> void:
+	# Diff-only reconciliation: only erase/add events whose masked state actually changed.
+	# Unchanged masks are left untouched so Godot's Input action pressed-state survives
+	# (holding D/G while pressing Space/F must not cancel movement).
+	var want: Dictionary = {}
+	for item in desired:
+		var act := str(item.get("action", ""))
+		var ev = item.get("event", null)
+		if act.is_empty() or ev == null or not (ev is InputEvent):
+			continue
+		if not want.has(act):
+			want[act] = []
+		if not (want[act] as Array).has(ev):
+			(want[act] as Array).append(ev)
+	for action in bcpc_masked_events.keys():
+		var an := str(action)
+		var cur: Array = bcpc_masked_events[action]
+		var keep: Array = []
+		for e in cur:
+			var wanted: bool = want.has(an) and (want[an] as Array).has(e)
+			if wanted:
+				keep.append(e)
+			else:
+				if InputMap.has_action(an) and not InputMap.action_has_event(an, e):
+					InputMap.action_add_event(an, e)
+				_bcpc_touch_action(an)
+		if keep.is_empty():
+			bcpc_masked_events.erase(action)
+		else:
+			bcpc_masked_events[action] = keep
+	for action in want.keys():
+		var an := str(action)
+		for e in want[action]:
+			if bcpc_masked_events.has(an) and (bcpc_masked_events[an] as Array).has(e):
+				continue
+			if InputMap.has_action(an) and InputMap.action_has_event(an, e):
+				InputMap.action_erase_event(an, e)
+				if not bcpc_masked_events.has(an):
+					bcpc_masked_events[an] = []
+				(bcpc_masked_events[an] as Array).append(e)
+				_bcpc_touch_action(an)
+
+
 func bcpc_recompute_conflicts() -> void:
-	# Start from the full effective keymap; rebuild masks deterministically.
-	bcpc_restore_all_masks()
 	bcpc_down_active = false
 	bcpc_up_active = false
 	bcpc_safe_conflicts.clear()
 	if not bcpc_enabled or not bcpc_custom_installed:
+		bcpc_last_binding_sig = _bcpc_binding_signature()
 		_bcpc_update_status()
 		return
 	var down_ev := _bcpc_primary_hotkey_event(BCPC_DOWN_ACTION)
@@ -550,48 +710,38 @@ func bcpc_recompute_conflicts() -> void:
 		else:
 			bcpc_down_active = true
 	bcpc_up_active = up_ev != null
+	var desired: Array = []
 	# DownDash keyboard takeover: only Right1's factory-default key events.
 	if bcpc_down_active and down_ev != null and bcpc_policy == "takeover" and down_ev is InputEventKey:
 		if InputMap.has_action("Right1") and _bcpc_action_matches_default_signature("Right1"):
 			for de in _default_key_events.get("Right1", []):
 				if de is InputEventKey and _bcpc_key_chord_equal(de as InputEventKey, down_ev as InputEventKey):
-					var live := _bcpc_find_matching_live_event("Right1", de)
-					if live != null:
-						_bcpc_add_mask("Right1", live)
+					var target := _bcpc_find_matching_effective_event("Right1", de)
+					if target != null:
+						desired.append({"action": "Right1", "event": target})
 	# Mouse X1/X2 claimed by either custom hotkey: mask conflicting factory-default native mouse
 	# events (PassBall1's hidden X1 alias in 0.73.x) so the hotkey triggers alone.
 	if bcpc_down_active and down_ev != null and down_ev is InputEventMouseButton:
-		var desired_d: Array = []
-		_bcpc_add_mouse_default_mask_targets(down_ev as InputEventMouseButton, desired_d)
-		for item in desired_d:
-			_bcpc_add_mask(str(item["action"]), item["event"])
+		_bcpc_add_mouse_default_mask_targets(down_ev as InputEventMouseButton, desired)
 	if bcpc_up_active and up_ev != null and up_ev is InputEventMouseButton:
-		var desired_u: Array = []
-		_bcpc_add_mouse_default_mask_targets(up_ev as InputEventMouseButton, desired_u)
-		for item in desired_u:
-			_bcpc_add_mask(str(item["action"]), item["event"])
+		_bcpc_add_mouse_default_mask_targets(up_ev as InputEventMouseButton, desired)
+	_bcpc_reconcile_masks(desired)
+	_bcpc_heal_action_states()
+	bcpc_last_binding_sig = _bcpc_binding_signature()
 	_bcpc_update_status()
-
-
-func _bcpc_add_mask(action: String, event: InputEvent) -> void:
-	if action.is_empty() or event == null:
-		return
-	if bcpc_masked_events.has(action) and (bcpc_masked_events[action] as Array).has(event):
-		return
-	if InputMap.has_action(action) and InputMap.action_has_event(action, event):
-		InputMap.action_erase_event(action, event)
-		if not bcpc_masked_events.has(action):
-			bcpc_masked_events[action] = []
-		(bcpc_masked_events[action] as Array).append(event)
 
 
 func bcpc_restore_all_masks() -> void:
 	for action in bcpc_masked_events.keys():
+		var an := str(action)
 		var evs: Array = bcpc_masked_events[action]
 		for e in evs:
-			if e is InputEvent and InputMap.has_action(action) and not InputMap.action_has_event(action, e):
-				InputMap.action_add_event(action, e)
+			if e is InputEvent and InputMap.has_action(an) and not InputMap.action_has_event(an, e):
+				InputMap.action_add_event(an, e)
+		if not evs.is_empty():
+			_bcpc_touch_action(an)
 	bcpc_masked_events.clear()
+	_bcpc_heal_action_states()
 
 
 func _bcpc_hotkey_desc(action: String) -> String:
@@ -728,16 +878,26 @@ func _change_event(event: InputEvent) -> void:
 		# This action is being redefined by the user; old masked events must not be restored.
 		bcpc_masked_events.erase(cur_keys)
 	super._change_event(event)
-	if not cur_is_joy and bcpc_context_active and not is_changing_key:
-		bcpc_recompute_conflicts()
+	bcpc_last_binding_sig = ""
+	if not cur_is_joy:
+		_bcpc_touch_action(cur_keys)
+		if bcpc_context_active and not is_changing_key:
+			bcpc_recompute_conflicts()
+		else:
+			_bcpc_heal_action_states()
 
 
 func reset_key_map() -> void:
 	bcpc_release_all_hotkeys()
 	bcpc_restore_all_masks()
 	super.reset_key_map()
+	bcpc_last_binding_sig = ""
+	_bcpc_touch_action("Right1")
+	_bcpc_touch_action("PassBall1")
 	if bcpc_context_active and bcpc_enabled:
 		bcpc_recompute_conflicts()
+	else:
+		_bcpc_heal_action_states()
 
 
 func _bcpc_apply_custom_events_from_config(config: ConfigFile, use_seed_if_missing: bool = true) -> void:
@@ -768,14 +928,27 @@ func load_key_map(config: ConfigFile) -> void:
 	bcpc_restore_all_masks()
 	super.load_key_map(config)
 	_bcpc_apply_custom_events_from_config(config, true)
+	bcpc_last_binding_sig = ""
+	_bcpc_touch_action("Right1")
+	_bcpc_touch_action("PassBall1")
 	if bcpc_context_active and bcpc_enabled:
 		bcpc_recompute_conflicts()
+	else:
+		_bcpc_heal_action_states()
 
 
 func save_key_map(config: ConfigFile) -> void:
-	# Never persist temporary takeover masks into the native KeyMap.
-	bcpc_restore_all_masks()
-	super.save_key_map(config)
+	# Serialize the native [KeyMap] from logical effective events (live + still-masked
+	# events) WITHOUT mutating InputMap: restoring/re-masking here would clear pressed
+	# state for held movement keys (e.g. D while saving). Masks are never persisted.
+	for team in ["1", "-1"]:
+		for key in KeyMap:
+			var keys: String = str(key) + team
+			var keyboard_events: Array = []
+			for e in _bcpc_effective_events(keys):
+				if e is InputEventKey or e is InputEventMouseButton or e is InputEventMouseMotion:
+					keyboard_events.append(e)
+			config.set_value("KeyMap", keys, keyboard_events)
 	if bcpc_custom_installed:
 		for action in BCPC_CUSTOM_ACTIONS:
 			if not InputMap.has_action(action):
@@ -785,15 +958,14 @@ func save_key_map(config: ConfigFile) -> void:
 				if e is InputEventKey or e is InputEventMouseButton or e is InputEventMouseMotion:
 					events.append(e)
 			config.set_value("KeyMap", action, events)
-	if bcpc_context_active and bcpc_enabled:
-		bcpc_recompute_conflicts()
 
 
 func has_custom_binding() -> bool:
-	if bcpc_masked_events.is_empty():
-		return super.has_custom_binding()
-	bcpc_restore_all_masks()
-	var result: bool = super.has_custom_binding()
-	if bcpc_context_active and bcpc_enabled:
-		bcpc_recompute_conflicts()
-	return result
+	# Compare logical effective events (live + masked) so active takeover masks do not
+	# create false positives, and do not mutate InputMap/pressed state to answer.
+	for action: String in _default_key_signatures:
+		if _bcpc_effective_signature(action, false) != _default_key_signatures[action]:
+			return true
+		if _bcpc_effective_signature(action, true) != _default_joy_signatures.get(action, []):
+			return true
+	return false
