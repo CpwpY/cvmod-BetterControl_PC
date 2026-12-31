@@ -4,6 +4,7 @@ extends Node
 ## (DownDash / UpperLift) and keeps native config.ini persistence. PC only.
 
 const TAG := "[BetterControl_PC]"
+const VERSION := "0.2.1"
 const PATCH_SCRIPT := "PlayerManagerPatch.gd"
 const DEFAULT_DOWN_KEY := "F"
 const DEFAULT_UP_KEY := "H"
@@ -164,7 +165,7 @@ func _attach_now() -> void:
 	if PlayerManager.has_method("bcpc_refresh_key_ui"):
 		PlayerManager.call("bcpc_refresh_key_ui")
 	_refresh_key_ui_soon()
-	print(TAG, " 已接管 PlayerManager 运行时补丁；down_dash_key seed=", OS.get_keycode_string(_down_seed_keycode), " upper_lift_key seed=", OS.get_keycode_string(_up_seed_keycode), " policy=", _policy, (" (" + _config_note + ")") if not _config_note.is_empty() else "")
+	print(TAG, " v", VERSION, " 已接管 PlayerManager 运行时补丁；down_dash_key seed=", OS.get_keycode_string(_down_seed_keycode), " upper_lift_key seed=", OS.get_keycode_string(_up_seed_keycode), " policy=", _policy, (" (" + _config_note + ")") if not _config_note.is_empty() else "")
 
 
 func _connect_config_signal() -> void:
@@ -195,7 +196,7 @@ func _capture_base_state() -> Dictionary:
 	var pm = PlayerManager
 	var keys := [
 		"is_changing_key", "cur_key", "cur_is_joy", "team_index", "cur_keys",
-		"AutoDefend", "AtkAreaModulateA", "AccessoryAlpha",
+		"AutoDefend", "AtkAreaModulateA",
 		"SelfDifficulty", "EnemyDifficulty",
 		"_default_key_events", "_default_joy_events",
 		"_default_key_signatures", "_default_joy_signatures",
@@ -203,7 +204,25 @@ func _capture_base_state() -> Dictionary:
 	var out := {}
 	for k in keys:
 		out[k] = pm.get(k)
+	# 0.73.2 split AccessoryAlpha into SelfAccessoryAlpha / OtherAccessoryAlpha and
+	# turned the old name into a compatibility setter that overwrites both. Detect
+	# at runtime: preserve the two independent values on 0.73.2, and the single
+	# legacy value on 0.73.1. Never write through the compatibility setter on 0.73.2.
+	if _has_property(pm, "SelfAccessoryAlpha") and _has_property(pm, "OtherAccessoryAlpha"):
+		out["SelfAccessoryAlpha"] = pm.get("SelfAccessoryAlpha")
+		out["OtherAccessoryAlpha"] = pm.get("OtherAccessoryAlpha")
+	elif _has_property(pm, "AccessoryAlpha"):
+		out["AccessoryAlpha"] = pm.get("AccessoryAlpha")
 	return out
+
+
+func _has_property(obj: Object, property_name: String) -> bool:
+	if obj == null:
+		return false
+	for info in obj.get_property_list():
+		if str(info.get("name", "")) == property_name:
+			return true
+	return false
 
 
 func _restore_base_state(state: Dictionary) -> void:
